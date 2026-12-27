@@ -94,6 +94,7 @@ local function infos()
       attached = false,
       created = 80,
       display = "box",
+      host = "box",
     },
     {
       name = "bbbb2222-beta:remote-editor",
@@ -102,6 +103,7 @@ local function infos()
       created = 70,
       display = "remote-editor",
       host = "box",
+      remote = true,
       workspace = "bbbb2222-beta",
       labels = { kind = "tab", workspace = "bbbb2222-beta", tab = "remote-editor" },
     },
@@ -112,6 +114,7 @@ local function infos()
       created = 60,
       display = "beta",
       host = "box",
+      remote = true,
     },
     {
       name = "scratch",
@@ -120,6 +123,7 @@ local function infos()
       created = 50,
       display = "scratch",
       host = "box",
+      remote = true,
     },
   }
 end
@@ -181,10 +185,17 @@ test("prefers the tab name prefix over a slugged workspace label", function()
   eq(rec.key, "my workspace", "group key")
 end)
 
-test("focuses remote workspace heads and tabs", function()
+test("uses the remote discriminator instead of a host identity", function()
+  local localSsh = shared.normalize(infos()[3])
+  eq(localSsh.remote, false, "local host identity")
+  local remoteWorkspace = shared.normalize(infos()[5])
+  eq(remoteWorkspace.remote, true, "remote table row")
+end)
+
+test("restores remote workspace heads and focuses tabs", function()
   local workspace = { name = "aaaa1111-alpha", kind = "project" }
   local tab = { name = "aaaa1111-alpha:editor", kind = "project", tool = "editor" }
-  eq(shared.remoteActivateCmd("box", workspace), "den focus 'box/aaaa1111-alpha'", "workspace")
+  eq(shared.remoteActivateCmd("box", workspace), "den restore 'box/aaaa1111-alpha'", "workspace")
   eq(shared.remoteActivateCmd("box", tab), "den focus 'box/aaaa1111-alpha:editor'", "tab")
 end)
 
@@ -605,12 +616,12 @@ test("tree PNG assets have sharp dimensions", function()
   end
 end)
 
-test("panel enter focuses a remote workspace", function()
+test("panel enter restores a remote workspace", function()
   local data = servicePublished()
   local env = panelEnv({ locals = {}, remotes = data.remotes })
   onOpen("")
   onFilterSubmit("")
-  eq(env.commands[1], "den focus 'box/bbbb2222-beta'", "remote activation")
+  eq(env.commands[1], "den restore 'box/bbbb2222-beta'", "remote activation")
 end)
 
 test("panel enter activates a local workspace with restore", function()

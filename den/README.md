@@ -24,8 +24,8 @@ noctalia msg panel-toggle pandale/den:main
   kept alive inside a local zmx session.
 - **Other** - any other live session.
 - **Remote hosts** - one group per host registered with `den host add`.
-  Clicking one runs `den focus <host>/<name>`, including tabs-only workspace
-  rows.
+  Clicking a workspace runs `den restore <host>/<name>`, including tabs-only
+  workspace rows. Clicking a tab runs `den focus <host>/<name>`.
 
 ### Live updates
 
@@ -59,23 +59,25 @@ text. Scans are serialized the same way.
 
 ## Requirements
 
-- `den` 0.10.9 or newer with protocol v2 and a running `dend`.
+- `den` 0.10.15 or newer with protocol v2 and a running `dend`.
 - `fzf` for asynchronous folder search.
 - Noctalia with plugin API 16 or newer.
 
 ## Den compatibility
 
-The regression fixtures use den 0.10.14 list records, including synthetic
-workspace rows, explicit tab workspace membership, and `viewed_from` state.
+The regression fixtures use den 0.10.15 list records, including synthetic
+workspace rows, explicit tab workspace membership, `viewed_from` state, and
+the `remote` discriminator.
 
-Den 0.10.14 also sets `host` on some local SSH and mount-backed rows. Until
-den exposes a local/remote discriminator, this plugin keeps host-based remote
-grouping and those rows can be misclassified. The API problem is tracked in
-https://github.com/pandalec/den/issues/102.
+Remote grouping uses `remote`, not `host`. Local SSH and mount-backed rows can
+also carry `host`, but they remain in the local groups unless den marks them
+as remote table rows.
 
-Remote activation uses `den focus` because `den restore host/<workspace>`
-currently rejects synthetic tabs-only workspace addresses. That resolver bug
-is tracked in https://github.com/pandalec/den/issues/103.
+Remote workspace activation uses `den restore <host>/<workspace>`, including
+synthetic tabs-only workspaces. Remote tabs use
+`den focus <host>/<workspace>:<tab>`. Den 0.10.15 includes the resolver,
+remote-focus, restore-race, and app-id correlation fixes required by these
+operations.
 
 ## Checks
 
@@ -86,6 +88,12 @@ plugin directory:
 lua tests/run.lua .
 noctalia plugins lint .
 ```
+
+## Upgrading from 0.5.0
+
+Version 0.6.0 requires den 0.10.15 or newer. It uses the `remote` list field
+for host grouping and restores remote workspace heads instead of focusing
+them. No Noctalia config migration is needed.
 
 ## Upgrading from den-sessions
 

@@ -42,7 +42,7 @@ function M.normalize(info)
     cwd = tidyCwd(info.cwd),
     kind = kind,
     display = info.display or info.name,
-    remote = type(info.host) == "string" and info.host ~= "",
+    remote = info.remote == true,
   }
   if kind == "tab" then
     local disp = info.display
@@ -72,6 +72,9 @@ function M.activateCmd(rec)
 end
 
 function M.remoteActivateCmd(host, rec)
+  if rec.tool == nil and rec.kind == "project" then
+    return "den restore " .. M.shq(host .. "/" .. rec.name)
+  end
   return "den focus " .. M.shq(host .. "/" .. rec.name)
 end
 
