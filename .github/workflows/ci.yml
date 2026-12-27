@@ -46,6 +46,7 @@ jobs:
             *) echo "cannot determine remote object format" >&2; exit 1 ;;
           esac
           echo "remote object format: $OBJ_FORMAT"
+          git config --global --add safe.directory "$PWD"
           git init -q --object-format="$OBJ_FORMAT" .
           git remote add origin "https://github.com/$REPOSITORY.git"
           git fetch --no-tags --depth=1 origin "+$FETCH_REF:refs/remotes/origin/checkout"
