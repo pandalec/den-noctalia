@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-lint:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Install dependencies
+        run: pacman -Syu --noconfirm --needed bash coreutils gawk git lua fzf luau noctalia
+
+      - name: Check out exact event commit
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EVENT_REF: ${{ github.ref }}
+          EVENT_SHA: ${{ github.sha }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          echo "git version: $(git --version)"
+          if [ -n "$PR_NUMBER" ]; then
+            FETCH_REF="refs/pull/$PR_NUMBER/head"
+            EXPECT_SHA="$PR_HEAD_SHA"
+          else
+            FETCH_REF="$EVENT_REF"
+            EXPECT_SHA="$EVENT_SHA"
+          fi
+          echo "fetch ref: $FETCH_REF"
+          echo "expected sha: $EXPECT_SHA"
+          REFS_FILE="$(mktemp "$RUNNER_TEMP/remote-refs.XXXXXXXX")"
+          trap 'rm -f -- "$REFS_FILE"' EXIT
+          git ls-remote "https://github.com/$REPOSITORY.git" > "$REFS_FILE"
+          echo "--- remote ref advertisement (first 5 lines) ---"
+          head -5 "$REFS_FILE"
+          REMOTE_OID_LEN="$(head -1 "$REFS_FILE" | awk '{print length($1)}')"
+          case "$REMOTE_OID_LEN" in
+            64) OBJ_FORMAT=sha256 ;;
+            40) OBJ_FORMAT=sha1 ;;
+            *) echo "cannot determine remote object format" >&2; exit 1 ;;
+          esac
+          echo "remote object format: $OBJ_FORMAT"
+          git init -q --object-format="$OBJ_FORMAT" .
+          git remote add origin "https://github.com/$REPOSITORY.git"
+          git fetch --no-tags --depth=1 origin "+$FETCH_REF:refs/remotes/origin/checkout"
+          FETCHED="$(git rev-parse 'FETCH_HEAD^{commit}')"
+          if ! EXPECTED="$(git rev-parse --verify "$EXPECT_SHA^{commit}" 2>/dev/null)"; then
+            echo "expected object $EXPECT_SHA is not reachable from $FETCH_REF" >&2
+            exit 1
+          fi
+          echo "fetched commit: $FETCHED"
+          echo "expected commit: $EXPECTED"
+          test "$FETCHED" = "$EXPECTED"
+          git checkout -q --detach "$FETCHED"
+          echo "HEAD is now $(git rev-parse HEAD)"
+
+      - name: Run root regression harness
+        shell: bash
+        run: lua den/tests/run.lua den
+
+      - name: Run plugin-directory regression harness
+        shell: bash
+        run: (cd den && lua tests/run.lua .)
+
+      - name: Parse Luau sources
+        shell: bash
+        run: luau-compile --only-parse den/*.luau
+
+      - name: Run root Noctalia manifest lint
+        shell: bash
+        run: noctalia plugins lint den
+
+      - name: Run plugin-directory Noctalia manifest lint
+        shell: bash
+        run: (cd den && noctalia plugins lint .)

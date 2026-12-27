@@ -3,20 +3,6 @@ local shared = require("./shared.luau")
 
 local raw = noctalia.state.get("den.data")
 
-local function count(data)
-  local n = 0
-  for _ in ipairs((data and data.locals) or {}) do
-    n = n + 1
-  end
-  local remotes = (data and data.remotes) or {}
-  for _, info in pairs(remotes) do
-    for _ in ipairs(info.sessions or {}) do
-      n = n + 1
-    end
-  end
-  return n
-end
-
 local function render()
   local data = nil
   if raw ~= nil then
@@ -25,13 +11,23 @@ local function render()
       data = value
     end
   end
-  local n = count(data)
-  barWidget.setGlyph("terminal")
-  barWidget.setText(tostring(n))
   local rows = {}
   for _, rec in ipairs((data and data.locals) or {}) do
     table.insert(rows, { key = rec.display, value = shared.stateText(rec) })
   end
+  local remotes = (data and data.remotes) or {}
+  local hosts = {}
+  for host in pairs(remotes) do
+    table.insert(hosts, host)
+  end
+  table.sort(hosts)
+  for _, host in ipairs(hosts) do
+    for _, rec in ipairs(remotes[host].sessions or {}) do
+      table.insert(rows, { key = host .. "/" .. rec.display, value = shared.stateText(rec) })
+    end
+  end
+  barWidget.setGlyph("terminal")
+  barWidget.setText(tostring(#rows))
   barWidget.setTooltip(#rows > 0 and rows or "No running sessions")
 end
 

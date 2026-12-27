@@ -79,6 +79,15 @@ synthetic tabs-only workspaces. Remote tabs use
 remote-focus, restore-race, and app-id correlation fixes required by these
 operations.
 
+The 0.6.1 release candidate preserves the den 0.10.15 minimum and has been
+validated against the published den/dend 0.11.0 release with protocol 2. In an
+isolated den-b VM, private headless weston hosted a nested niri Winit instance
+with private Noctalia and dend. Live list/events, workspace restore, workspace
+focus, and tab focus passed; before/after captures confirmed focus changes and
+badge counts, and cleanup left the default VM processes unchanged. GitHub
+Actions does not provide live-daemon coverage; this is local release evidence,
+not CI coverage.
+
 ## Checks
 
 Run the regression harness and Noctalia's offline manifest lint from the
@@ -88,6 +97,39 @@ plugin directory:
 lua tests/run.lua .
 noctalia plugins lint .
 ```
+
+CI runs both documented harness and lint forms on pushes and pull requests.
+It also parses every plugin module with `luau-compile --only-parse`. The test
+suite uses real temporary files and a fake `den` executable for folder scans;
+it does not need a running daemon or Noctalia IPC.
+
+### Luau checking
+
+The five plugin modules remain `--!nonstrict` for module-specific reasons:
+
+- `shared.luau` accepts open den JSON records with optional fields and returns
+  open normalized records shared by every entry. Strict mode would require a
+  duplicate typed schema across the plugin rather than a local annotation fix.
+- `service.luau` mutates snapshot state from asynchronous host callbacks and
+  decodes dynamic list and event payloads. Strict mode would require typed
+  adapters for every host callback and decoded payload shape.
+- `widget.luau` consumes host-keyed remote buckets and Noctalia's string-or-row
+  tooltip union from decoded state. Strict mode would require a typed state and
+  tooltip adapter at that host boundary.
+- `panel.luau` combines Noctalia-invoked UI callbacks, heterogeneous decoded
+  records, and optional folder-search state. Strict conversion would require
+  typing the host UI and callback surface across the whole panel.
+- `launcher.luau` uses globally invoked entry points, decoded session state,
+  optional fuzzy-score results, and asynchronous folder results. Strict mode
+  would require host callback declarations and dynamic JSON adapters.
+
+## Upgrading from 0.6.0
+
+Version 0.6.1 preserves the den 0.10.15 minimum. The badge and tooltip now use
+the same local and remote session set, with remote tooltip rows grouped by
+host. Folder scanning handles leading-dash paths, and regression coverage now
+includes hostile paths and queries, scan failure cleanup, and catalog/plugin
+version synchronization.
 
 ## Upgrading from 0.5.0
 

@@ -130,8 +130,8 @@ function M.scanFoldersCmd(file)
   local f = M.shq(file)
   local tilde = [[awk -v h="$HOME" 'h != "" && $0 == h { next } ]]
     .. [[h != "" && index($0, h "/") == 1 { $0 = "~" substr($0, length(h) + 1) } { print }']]
-  return "den dirs > " .. f .. ".raw && " .. tilde .. " " .. f .. ".raw > " .. f .. ".tmp && mv -f "
-    .. f .. ".tmp " .. f .. "; rc=$?; rm -f " .. f .. ".raw " .. f .. ".tmp; exit $rc"
+  return "den dirs > " .. f .. ".raw && " .. tilde .. " " .. f .. ".raw > " .. f .. ".tmp && mv -f -- "
+    .. f .. ".tmp " .. f .. "; rc=$?; rm -f -- " .. f .. ".raw " .. f .. ".tmp; exit $rc"
 end
 
 local RANK_AWK = [[awk 'BEGIN { q = tolower(ENVIRON["DEN_Q"]) } ]]
