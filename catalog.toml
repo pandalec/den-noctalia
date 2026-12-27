@@ -1,0 +1,11 @@
+[[plugin]]
+id = "pandale/den"
+name = "den"
+version = "0.5.0"
+author = "pandale"
+license = "MIT"
+icon = "terminal"
+description = "Live den workspaces, tabs and hosts in a Noctalia panel and launcher, with folder picking and event updates."
+plugin_api = 16
+tags = ["panel", "launcher", "service", "development"]
+dependencies = ["den", "fzf"]

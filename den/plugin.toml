@@ -1,0 +1,34 @@
+id = "pandale/den"
+name = "den"
+version = "0.5.0"
+plugin_api = 16
+author = "pandale"
+license = "MIT"
+tags = ["panel", "launcher", "service", "development"]
+icon = "terminal"
+dependencies = ["den", "fzf"]
+description = "Live den workspaces, tabs and hosts in a Noctalia panel and launcher, with folder picking and event updates."
+
+[[service]]
+id = "stream"
+entry = "service.luau"
+
+[[widget]]
+id = "den"
+entry = "widget.luau"
+
+[[panel]]
+id = "main"
+entry = "panel.luau"
+width = 480
+height = 580
+placement = "attached"
+position = "auto"
+open_near_click = true
+
+[[launcher_provider]]
+id = "start"
+entry = "launcher.luau"
+prefix = "n"
+glyph = "terminal"
+include_in_global_search = true

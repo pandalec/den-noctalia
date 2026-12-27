@@ -1,0 +1,617 @@
+local root = arg[1] or "."
+local failures = 0
+local total = 0
+
+local function loadSource(path)
+  local file = assert(io.open(path, "r"))
+  local source = file:read("*a")
+  file:close()
+  return assert(load(source, "@" .. path, "t", _G))()
+end
+
+local function eq(actual, expected, label)
+  if actual ~= expected then
+    error(string.format("%s: expected %s, got %s", label or "value", tostring(expected), tostring(actual)), 2)
+  end
+end
+
+local function ok(value, label)
+  if not value then
+    error(label or "expected a truthy value", 2)
+  end
+end
+
+local function contains(text, needle, label)
+  if string.find(text, needle, 1, true) == nil then
+    error(string.format("%s: missing %q in %q", label or "text", needle, text), 2)
+  end
+end
+
+local function test(name, fn)
+  total = total + 1
+  local good, err = xpcall(fn, debug.traceback)
+  if good then
+    io.write("ok ", tostring(total), " - ", name, "\n")
+  else
+    failures = failures + 1
+    io.write("not ok ", tostring(total), " - ", name, "\n", tostring(err), "\n")
+  end
+end
+
+local function trim(value)
+  return (value:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+local function fuzzyScore(pattern, text)
+  local at = string.find(string.lower(text), string.lower(pattern), 1, true)
+  if at ~= nil then
+    return at
+  end
+  return nil
+end
+
+local function baseNoctalia()
+  return {
+    getenv = function(name)
+      if name == "HOME" then
+        return "/home/panda"
+      end
+      return nil
+    end,
+    expandPath = function(path)
+      return path
+    end,
+    string = { trim = trim },
+    fuzzyScore = fuzzyScore,
+  }
+end
+
+_G.noctalia = baseNoctalia()
+local shared = loadSource(root .. "/shared.luau")
+
+local function infos()
+  return {
+    {
+      name = "aaaa1111-alpha:editor",
+      kind = "tab",
+      attached = true,
+      created = 100,
+      cwd = "file://pndpc/home/panda/alpha",
+      display = "editor",
+      workspace = "aaaa1111-alpha",
+      labels = { kind = "tab", workspace = "aaaa1111-alpha", tab = "editor" },
+    },
+    {
+      name = "aaaa1111-alpha",
+      kind = "workspace",
+      attached = true,
+      created = 90,
+      display = "alpha",
+    },
+    {
+      name = "ssh-box",
+      kind = "ssh",
+      attached = false,
+      created = 80,
+      display = "box",
+    },
+    {
+      name = "bbbb2222-beta:remote-editor",
+      kind = "tab",
+      attached = false,
+      created = 70,
+      display = "remote-editor",
+      host = "box",
+      workspace = "bbbb2222-beta",
+      labels = { kind = "tab", workspace = "bbbb2222-beta", tab = "remote-editor" },
+    },
+    {
+      name = "bbbb2222-beta",
+      kind = "workspace",
+      attached = false,
+      created = 60,
+      display = "beta",
+      host = "box",
+    },
+    {
+      name = "scratch",
+      kind = "other",
+      attached = true,
+      created = 50,
+      display = "scratch",
+      host = "box",
+    },
+  }
+end
+
+test("uses the den plugin identity", function()
+  eq(shared.PANEL_ID, "pandale/den:main", "panel id")
+  local file = assert(io.open(root .. "/plugin.toml", "r"))
+  local manifest = file:read("*a")
+  file:close()
+  contains(manifest, 'id = "pandale/den"', "plugin id")
+  contains(manifest, 'name = "den"', "display name")
+  contains(manifest, 'id = "den"', "widget id")
+end)
+
+test("normalizes a v2 workspace as a restorable group head", function()
+  local rec = shared.normalize(infos()[2])
+  eq(rec.kind, "project", "kind")
+  eq(rec.key, "aaaa1111-alpha", "key")
+  eq(rec.project, "alpha", "project")
+  eq(rec.tool, nil, "tool")
+  eq(shared.activateCmd(rec), "den restore 'aaaa1111-alpha'", "activation")
+end)
+
+test("normalizes a v2 tab with its display and explicit workspace", function()
+  local rec = shared.normalize(infos()[1])
+  eq(rec.kind, "project", "kind")
+  eq(rec.tool, "editor", "tool")
+  eq(rec.key, "aaaa1111-alpha", "key")
+  eq(rec.project, "alpha", "project")
+  eq(rec.display, "editor", "display")
+  eq(rec.cwd, "~/alpha", "cwd")
+  eq(shared.activateCmd(rec), "den focus 'aaaa1111-alpha:editor'", "activation")
+end)
+
+test("uses v2 labels when a tab name has no workspace prefix", function()
+  local rec = shared.normalize({
+    name = "renamed-tab",
+    kind = "tab",
+    attached = false,
+    created = 1,
+    display = "custom title",
+    labels = { kind = "tab", workspace = "aaaa1111-alpha", tab = "editor" },
+  })
+  eq(rec.kind, "project", "kind")
+  eq(rec.key, "aaaa1111-alpha", "key")
+  eq(rec.tool, "custom title", "tool")
+end)
+
+test("prefers the tab name prefix over a slugged workspace label", function()
+  local rec = shared.normalize({
+    name = "my workspace:editor",
+    kind = "tab",
+    attached = true,
+    created = 1,
+    display = "editor",
+    workspace = "my_workspace",
+    labels = { kind = "tab", workspace = "my_workspace", tab = "editor" },
+  })
+  eq(rec.key, "my workspace", "group key")
+end)
+
+test("focuses remote workspace heads and tabs", function()
+  local workspace = { name = "aaaa1111-alpha", kind = "project" }
+  local tab = { name = "aaaa1111-alpha:editor", kind = "project", tool = "editor" }
+  eq(shared.remoteActivateCmd("box", workspace), "den focus 'box/aaaa1111-alpha'", "workspace")
+  eq(shared.remoteActivateCmd("box", tab), "den focus 'box/aaaa1111-alpha:editor'", "tab")
+end)
+
+test("renders local, remote-viewed, and detached states", function()
+  eq(shared.stateText({ attached = true }), "attached", "attached")
+  eq(shared.stateText({ attached = false }), "detached", "detached")
+  eq(shared.stateText({ attached = true, viewer = "notebook" }), "on notebook", "viewer")
+end)
+
+test("preserves shell quoting for session names", function()
+  local rec = { name = "a'b", kind = "other" }
+  eq(shared.activateCmd(rec), "den focus 'a'\\''b'", "quoting")
+end)
+
+local function serviceEnv(listInfos, options)
+  options = options or {}
+  local env = {
+    lists = 0,
+    streams = {},
+    sleeps = {},
+    published = {},
+    logs = {},
+    events = {},
+    pendingLists = {},
+    values = {},
+    watchers = {},
+  }
+  local mock = baseNoctalia()
+  mock.state = {
+    set = function(key, value)
+      env.values[key] = value
+    end,
+    get = function(key)
+      return env.values[key]
+    end,
+    watch = function(key, callback)
+      env.watchers[key] = callback
+    end,
+  }
+  mock.json = {
+    decode = function(raw)
+      if raw == "list" then
+        return listInfos
+      end
+      return env.events[raw]
+    end,
+    encode = function(payload)
+      table.insert(env.published, payload)
+      return "encoded"
+    end,
+  }
+  mock.runAsync = function(cmd, callback)
+    if cmd == "den list -j" then
+      env.lists = env.lists + 1
+      local result = { exitCode = 0, stdout = "list", stderr = "" }
+      if options.deferLists then
+        table.insert(env.pendingLists, { callback = callback, result = result })
+      elseif callback ~= nil then
+        callback(result)
+      end
+      return true
+    end
+    if string.sub(cmd, 1, 6) == "sleep " then
+      table.insert(env.sleeps, { cmd = cmd, callback = callback })
+      return true
+    end
+    error("unexpected command: " .. cmd)
+  end
+  mock.runStream = function(cmd, callback)
+    table.insert(env.streams, { cmd = cmd, callback = callback })
+    return true
+  end
+  mock.log = function(message)
+    table.insert(env.logs, message)
+  end
+  package.loaded["./shared.luau"] = {
+    normalize = shared.normalize,
+    compare = shared.compare,
+    shq = shared.shq,
+    dirsFile = function()
+      return nil
+    end,
+  }
+  _G.noctalia = mock
+  loadSource(root .. "/service.luau")
+  env.emit = function(raw, event)
+    env.events[raw] = event
+    env.streams[#env.streams].callback(raw)
+  end
+  env.finishNextList = function()
+    local pending = table.remove(env.pendingLists, 1)
+    ok(pending ~= nil, "no pending list")
+    pending.callback(pending.result)
+  end
+  return env
+end
+
+local function servicePublished()
+  local env = serviceEnv(infos())
+  eq(env.lists, 1, "initial snapshots")
+  eq(#env.published, 1, "published snapshots")
+  eq(env.values["den.data"], "encoded", "state key")
+  return env.published[1]
+end
+
+test("service normalizes, buckets, sorts and publishes v2 records", function()
+  local data = servicePublished()
+  eq(#data.locals, 3, "local count")
+  eq(data.locals[1].name, "aaaa1111-alpha", "local head")
+  eq(data.locals[1].tool, nil, "local head kind")
+  eq(data.locals[2].name, "aaaa1111-alpha:editor", "local tab")
+  eq(data.locals[3].name, "ssh-box", "local ssh")
+  eq(#data.remotes.box.sessions, 3, "remote count")
+  eq(data.remotes.box.sessions[1].name, "bbbb2222-beta", "remote head")
+  eq(data.remotes.box.sessions[2].name, "bbbb2222-beta:remote-editor", "remote tab")
+  eq(data.remotes.box.sessions[3].name, "scratch", "remote other")
+end)
+
+test("coalesces events while a snapshot is running", function()
+  local env = serviceEnv(infos(), { deferLists = true })
+  eq(env.lists, 1, "initial list")
+  env.emit("one", { type = "session-updated", seq = 1, session = "aaaa1111-alpha" })
+  env.emit("two", { type = "screen-opened", seq = 2, session = "aaaa1111-alpha" })
+  eq(env.lists, 1, "lists while busy")
+  env.finishNextList()
+  eq(env.lists, 2, "coalesced follow-up")
+  eq(#env.published, 1, "publications before follow-up")
+  env.finishNextList()
+  eq(#env.published, 2, "publications after follow-up")
+  eq(#env.pendingLists, 0, "pending lists")
+end)
+
+test("starts the event stream with an explicit resume point", function()
+  local env = serviceEnv({})
+  eq(env.lists, 1, "initial snapshots")
+  eq(#env.streams, 1, "streams")
+  contains(env.streams[1].cmd, "den events --json --since 0", "stream command")
+end)
+
+test("resumes after the last seen event sequence", function()
+  local env = serviceEnv({})
+  env.emit("update", { type = "session-updated", seq = 7, session = "aaaa1111-alpha" })
+  eq(env.lists, 2, "snapshots after update")
+  env.streams[1].callback("__den_events_exited__")
+  env.streams[1].callback("__den_events_exited__")
+  eq(#env.sleeps, 1, "reconnect delays")
+  env.sleeps[1].callback()
+  eq(#env.streams, 2, "streams after reconnect")
+  contains(env.streams[2].cmd, "--since 7", "resume sequence")
+end)
+
+test("resyncs on screen changes and event gaps", function()
+  local env = serviceEnv({})
+  env.emit("status", { type = "status-changed", seq = 4, session = "aaaa1111-alpha", status = "working" })
+  eq(env.lists, 1, "status must not force a snapshot")
+  env.emit("screen", { type = "screen-opened", seq = 5, session = "aaaa1111-alpha" })
+  eq(env.lists, 2, "screen snapshot")
+  env.emit("gap", { type = "gap", seq = 6, last_contiguous = 5 })
+  eq(env.lists, 3, "gap snapshot")
+end)
+
+test("rewinds the resume sequence after a daemon epoch gap", function()
+  local env = serviceEnv({})
+  env.emit("old", { type = "session-updated", seq = 40, session = "aaaa1111-alpha" })
+  env.streams[1].callback("__den_events_exited__")
+  env.sleeps[1].callback()
+  contains(env.streams[2].cmd, "--since 40", "old epoch resume")
+  env.emit("gap", { type = "gap", seq = 3, last_contiguous = 2 })
+  env.emit("started", { type = "daemon-started", seq = 1 })
+  env.emit("new", { type = "session-updated", seq = 2, session = "aaaa1111-alpha" })
+  env.streams[2].callback("__den_events_exited__")
+  eq(#env.sleeps, 2, "reconnect delays")
+  env.sleeps[2].callback()
+  eq(#env.streams, 3, "streams after epoch reconnect")
+  contains(env.streams[3].cmd, "--since 2", "new epoch resume")
+end)
+
+local function uiNode(kind)
+  return function(props, children)
+    return { kind = kind, props = props or {}, children = children or {} }
+  end
+end
+
+local function panelEnv(data)
+  local env = { commands = {}, renders = {}, closes = 0, values = { ["den.data"] = "data" } }
+  local mock = baseNoctalia()
+  mock.state = {
+    get = function(key)
+      return env.values[key]
+    end,
+    set = function(key, value)
+      env.values[key] = value
+    end,
+    watch = function() end,
+  }
+  mock.json = {
+    decode = function(raw)
+      if raw == "data" then
+        return data
+      end
+      return nil
+    end,
+  }
+  mock.runAsync = function(cmd)
+    table.insert(env.commands, cmd)
+    return true
+  end
+  mock.pluginDataDir = function()
+    return nil
+  end
+  mock.fileExists = function()
+    return false
+  end
+  mock.fileInfo = function()
+    return nil
+  end
+  mock.commandExists = function()
+    return false
+  end
+  _G.noctalia = mock
+  _G.ui = {
+    column = uiNode("column"),
+    row = uiNode("row"),
+    box = uiNode("box"),
+    label = uiNode("label"),
+    glyph = uiNode("glyph"),
+    image = uiNode("image"),
+    separator = uiNode("separator"),
+    spacer = uiNode("spacer"),
+    progress = uiNode("progress"),
+    button = uiNode("button"),
+    graph = uiNode("graph"),
+    input = uiNode("input"),
+    select = uiNode("select"),
+    slider = uiNode("slider"),
+    toggle = uiNode("toggle"),
+    scroll = uiNode("scroll"),
+  }
+  _G.panel = {
+    render = function(tree)
+      table.insert(env.renders, tree)
+    end,
+    close = function()
+      env.closes = env.closes + 1
+    end,
+  }
+  package.loaded["./shared.luau"] = shared
+  loadSource(root .. "/panel.luau")
+  return env
+end
+
+local function panelText(env)
+  local rows = {}
+  local function walk(node)
+    if node.kind == "label" then
+      table.insert(rows, tostring(node.props.text or ""))
+    end
+    for _, child in ipairs(node.children or {}) do
+      walk(child)
+    end
+  end
+  walk(env.renders[#env.renders])
+  return table.concat(rows, "\n")
+end
+
+test("panel renders current local and remote v2 records", function()
+  local env = panelEnv(servicePublished())
+  onOpen("")
+  local text = panelText(env)
+  contains(text, "alpha", "local workspace")
+  contains(text, "editor", "local tab")
+  contains(text, "beta", "remote workspace")
+  contains(text, "remote-editor", "remote tab")
+end)
+
+test("panel uses one workspaces header", function()
+  local env = panelEnv(servicePublished())
+  onOpen("")
+  local text = panelText(env)
+  contains(text, "Workspaces", "panel header")
+  eq(string.find(text, "WORKSPACES", 1, true) == nil, true, "duplicate subheader")
+  eq(string.find(text, "Sessions", 1, true) == nil, true, "old header")
+end)
+
+test("panel filters remote groups and other remote sessions", function()
+  local env = panelEnv(servicePublished())
+  onOpen("")
+  onFilterQuery("remote-editor")
+  local text = panelText(env)
+  contains(text, "remote-editor", "matching remote tab")
+  eq(string.find(text, "scratch", 1, true) == nil, true, "nonmatching remote other")
+  eq(string.find(text, "alpha", 1, true) == nil, true, "nonmatching local workspace")
+end)
+
+test("panel enter focuses a remote workspace", function()
+  local data = servicePublished()
+  local env = panelEnv({ locals = {}, remotes = data.remotes })
+  onOpen("")
+  onFilterSubmit("")
+  eq(env.commands[1], "den focus 'box/bbbb2222-beta'", "remote activation")
+end)
+
+test("panel enter activates a local workspace with restore", function()
+  local data = servicePublished()
+  local locals = {}
+  for _, rec in ipairs(data.locals) do
+    if rec.kind ~= "ssh" then
+      table.insert(locals, rec)
+    end
+  end
+  local env = panelEnv({ locals = locals, remotes = {} })
+  onOpen("")
+  onFilterSubmit("")
+  eq(env.commands[1], "den restore 'aaaa1111-alpha'", "local activation")
+end)
+
+local function launcherEnv(data)
+  local env = { commands = {}, results = nil }
+  local mock = baseNoctalia()
+  mock.state = {
+    get = function()
+      return "data"
+    end,
+  }
+  mock.json = {
+    decode = function()
+      return data
+    end,
+  }
+  mock.pluginDataDir = function()
+    return nil
+  end
+  mock.runAsync = function(cmd)
+    table.insert(env.commands, cmd)
+    return true
+  end
+  _G.noctalia = mock
+  _G.launcher = {
+    setResults = function(_, rows)
+      env.results = rows
+    end,
+  }
+  package.loaded["./shared.luau"] = shared
+  loadSource(root .. "/launcher.luau")
+  return env
+end
+
+local function launcherRow(env, id)
+  for _, row in ipairs(env.results or {}) do
+    if row.id == id then
+      return row
+    end
+  end
+  return nil
+end
+
+test("launcher lists workspace heads but not their tabs", function()
+  local env = launcherEnv(servicePublished())
+  onQuery("")
+  ok(launcherRow(env, "session:aaaa1111-alpha") ~= nil, "workspace row")
+  eq(launcherRow(env, "session:aaaa1111-alpha:editor"), nil, "tab row")
+  ok(launcherRow(env, "session:ssh-box") ~= nil, "ssh row")
+end)
+
+test("launcher restores a workspace head", function()
+  local env = launcherEnv(servicePublished())
+  onQuery("")
+  onActivate("session:aaaa1111-alpha")
+  eq(env.commands[1], "den restore 'aaaa1111-alpha'", "launcher activation")
+end)
+
+local function widgetEnv(data)
+  local env = {}
+  local mock = baseNoctalia()
+  mock.state = {
+    get = function(key)
+      eq(key, "den.data", "widget state key")
+      return "data"
+    end,
+    watch = function(key, callback)
+      env.watchKey = key
+      env.watchCallback = callback
+    end,
+  }
+  mock.json = {
+    decode = function()
+      return data
+    end,
+  }
+  mock.setUpdateInterval = function(ms)
+    env.interval = ms
+  end
+  mock.togglePanel = function(id)
+    env.panel = id
+  end
+  _G.noctalia = mock
+  _G.barWidget = {
+    setGlyph = function(value)
+      env.glyph = value
+    end,
+    setText = function(value)
+      env.text = value
+    end,
+    setTooltip = function(value)
+      env.tooltip = value
+    end,
+  }
+  package.loaded["./shared.luau"] = shared
+  loadSource(root .. "/widget.luau")
+  return env
+end
+
+test("widget renders service data and opens the renamed panel", function()
+  local env = widgetEnv(servicePublished())
+  eq(env.watchKey, "den.data", "widget watch key")
+  update()
+  eq(env.interval, 30000, "update interval")
+  eq(env.glyph, "terminal", "glyph")
+  eq(env.text, "6", "session count")
+  eq(#env.tooltip, 3, "tooltip rows")
+  eq(env.tooltip[1].key, "alpha", "tooltip title")
+  eq(env.tooltip[1].value, "attached", "tooltip state")
+  onClick()
+  eq(env.panel, "pandale/den:main", "panel toggle")
+end)
+
+io.write(string.format("%d tests, %d failures\n", total, failures))
+if failures > 0 then
+  os.exit(1)
+end
