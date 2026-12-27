@@ -450,6 +450,38 @@ local function panelText(env)
   return table.concat(rows, "\n")
 end
 
+local function panelTreeRows(env)
+  local rows = {}
+  local function walk(node)
+    if node.kind == "row" then
+      for _, child in ipairs(node.children or {}) do
+        if child.kind == "image" then
+          table.insert(rows, { row = node, image = child })
+          break
+        end
+      end
+    end
+    for _, child in ipairs(node.children or {}) do
+      walk(child)
+    end
+  end
+  walk(env.renders[#env.renders])
+  return rows
+end
+
+local function eqTreeRow(rows, index, name, width)
+  local entry = rows[index]
+  ok(entry ~= nil, "missing tree row " .. tostring(index))
+  local label = "tree row " .. tostring(index)
+  eq(entry.image.props.path, "assets/tree/" .. name .. ".png", label .. " path")
+  eq(entry.image.props.width, width, label .. " image width")
+  eq(entry.image.props.height, 28, label .. " image height")
+  eq(entry.image.props.fit, "stretch", label .. " fit")
+  eq(entry.row.props.height, 28, label .. " row height")
+  eq(entry.row.props.padding, 0, label .. " row padding")
+  eq(entry.row.props.gap, 6, label .. " row gap")
+end
+
 test("panel renders current local and remote v2 records", function()
   local env = panelEnv(servicePublished())
   onOpen("")
@@ -477,6 +509,100 @@ test("panel filters remote groups and other remote sessions", function()
   contains(text, "remote-editor", "matching remote tab")
   eq(string.find(text, "scratch", 1, true) == nil, true, "nonmatching remote other")
   eq(string.find(text, "alpha", 1, true) == nil, true, "nonmatching local workspace")
+end)
+
+test("panel draws connected image trees with fixed row geometry", function()
+  local env = panelEnv(servicePublished())
+  onOpen("")
+  local rows = panelTreeRows(env)
+  eq(#rows, 6, "tree image count")
+  eqTreeRow(rows, 1, "top-start", 24)
+  eqTreeRow(rows, 2, "child-end", 40)
+  eqTreeRow(rows, 3, "top-only", 24)
+  eqTreeRow(rows, 4, "top-start", 24)
+  eqTreeRow(rows, 5, "child-middle", 40)
+  eqTreeRow(rows, 6, "top-end", 24)
+
+  local alignedRows, stretchColumns = 0, 0
+  local function walk(node)
+    if node.kind == "row" and node.props.height == 28 then
+      alignedRows = alignedRows + 1
+    end
+    if node.kind == "column" and node.props.align == "stretch" then
+      stretchColumns = stretchColumns + 1
+      eq(node.props.gap, 0, "tree column gap")
+    end
+    for _, child in ipairs(node.children or {}) do
+      walk(child)
+    end
+  end
+  walk(env.renders[#env.renders])
+  eq(alignedRows, 14, "aligned name, cwd, and metadata rows")
+  eq(stretchColumns, 7, "tree columns")
+end)
+
+test("panel recomputes tree segments after filtering", function()
+  local env = panelEnv(servicePublished())
+  onOpen("")
+  onFilterQuery("remote-editor")
+  local rows = panelTreeRows(env)
+  eq(#rows, 2, "filtered tree image count")
+  eqTreeRow(rows, 1, "top-start", 24)
+  eqTreeRow(rows, 2, "child-end", 40)
+end)
+
+test("panel connects consecutive workspace groups", function()
+  local data = servicePublished()
+  local secondHead = shared.normalize({
+    name = "cccc3333-gamma",
+    kind = "workspace",
+    attached = true,
+    created = 40,
+    display = "gamma",
+  })
+  local secondTab = shared.normalize({
+    name = "cccc3333-gamma:shell",
+    kind = "tab",
+    attached = true,
+    created = 30,
+    display = "shell",
+    workspace = "cccc3333-gamma",
+    labels = { kind = "tab", workspace = "cccc3333-gamma", tab = "shell" },
+  })
+  data.locals = { data.locals[1], data.locals[2], secondHead, secondTab }
+  data.remotes = {}
+  local env = panelEnv(data)
+  onOpen("")
+  local rows = panelTreeRows(env)
+  eq(#rows, 4, "consecutive group image count")
+  eqTreeRow(rows, 1, "top-start", 24)
+  eqTreeRow(rows, 2, "child-middle", 40)
+  eqTreeRow(rows, 3, "top-middle", 24)
+  eqTreeRow(rows, 4, "child-end", 40)
+end)
+
+test("tree PNG assets have sharp dimensions", function()
+  local expected = {
+    { "top-start.png", 96 },
+    { "top-middle.png", 96 },
+    { "top-end.png", 96 },
+    { "top-only.png", 96 },
+    { "child-middle.png", 160 },
+    { "child-end.png", 160 },
+  }
+  for _, entry in ipairs(expected) do
+    local file = assert(io.open(root .. "/assets/tree/" .. entry[1], "rb"))
+    local header = file:read(24)
+    file:close()
+    eq(header:sub(1, 8), string.char(137, 80, 78, 71, 13, 10, 26, 10), entry[1] .. " signature")
+    eq(header:sub(13, 16), "IHDR", entry[1] .. " header")
+    local function uint32(offset)
+      local a, b, c, d = header:byte(offset, offset + 3)
+      return ((a * 256 + b) * 256 + c) * 256 + d
+    end
+    eq(uint32(17), entry[2], entry[1] .. " width")
+    eq(uint32(21), 112, entry[1] .. " height")
+  end
 end)
 
 test("panel enter focuses a remote workspace", function()

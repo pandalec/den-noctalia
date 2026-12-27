@@ -169,8 +169,10 @@ local function metaLabel(rec)
   })
 end
 
+local TREE_ROW_HEIGHT = 28
+
 local function cell(node)
-  return ui.row({ padding = 3, align = "center" }, { node })
+  return ui.row({ height = TREE_ROW_HEIGHT, padding = 0, align = "center" }, { node })
 end
 
 local function emptyCell()
@@ -185,12 +187,44 @@ local function cwdCell(rec)
   return cell(ui.label({ text = rec.cwd or " ", color = "on_surface_variant", fontSize = 12 }))
 end
 
-local MONO = "JetBrainsMono Nerd Font"
+local function treePosition(index, count)
+  if count == 1 then
+    return "only"
+  end
+  if index == 1 then
+    return "first"
+  end
+  if index == count then
+    return "last"
+  end
+  return "middle"
+end
 
-local function glyphCell(prefix, display, onClick, opts)
+local function treeCell(depth, position, continues, display, onClick, opts)
   opts = opts or {}
-  return ui.row({ padding = 3, gap = 6, align = "center", onClick = onClick }, {
-    ui.label({ text = prefix, color = "on_surface_variant", fontSize = 12, fontFamily = MONO }),
+  local hasPrevious = position == "middle" or position == "last"
+  local hasNext = position == "middle" or position == "first"
+  local above = depth > 0 or hasPrevious
+  local below = hasNext or continues
+  local name, width
+  if depth == 0 then
+    width = 24
+    if above then
+      name = below and "top-middle" or "top-end"
+    else
+      name = below and "top-start" or "top-only"
+    end
+  else
+    width = 40
+    name = below and "child-middle" or "child-end"
+  end
+  return ui.row({ height = TREE_ROW_HEIGHT, padding = 0, gap = 6, align = "center", onClick = onClick }, {
+    ui.image({
+      path = "assets/tree/" .. name .. ".png",
+      width = width,
+      height = TREE_ROW_HEIGHT,
+      fit = "stretch",
+    }),
     ui.label({
       text = display,
       color = opts.dim and "on_surface_variant" or "on_surface",
@@ -200,17 +234,16 @@ local function glyphCell(prefix, display, onClick, opts)
   })
 end
 
-
 local function tableSection(title, nameRows, cwdCells, metaCells)
   local columns = {
-    ui.column({ gap = 3, align = "stretch" }, nameRows),
+    ui.column({ gap = 0, align = "stretch" }, nameRows),
   }
   if cwdCells ~= nil then
-    table.insert(columns, ui.column({ gap = 3, align = "stretch", flexGrow = 1 }, cwdCells))
+    table.insert(columns, ui.column({ gap = 0, align = "stretch", flexGrow = 1 }, cwdCells))
   else
     table.insert(columns, ui.box({ flexGrow = 1 }))
   end
-  table.insert(columns, ui.column({ gap = 3, align = "stretch" }, metaCells))
+  table.insert(columns, ui.column({ gap = 0, align = "stretch" }, metaCells))
   local rows = {}
   if title ~= nil then
     table.insert(rows, ui.label({ text = title, fontSize = 10, fontWeight = "bold", color = "on_surface_variant" }))
@@ -269,13 +302,19 @@ local function projectSection(recs)
     return nil
   end
 
-  local nameRows, cwdCells, metaCells = {}, {}, {}
-  for gi, g in ipairs(groups) do
+  local shownGroups = {}
+  for _, g in ipairs(groups) do
     if groupMatches(g, filterQuery) then
+      table.insert(shownGroups, g)
+    end
+  end
+
+  local nameRows, cwdCells, metaCells = {}, {}, {}
+  for gi, g in ipairs(shownGroups) do
     local head = g.top
     local click = head ~= nil and function() activateLocal(head) end or nil
-    local prefix = (gi == #groups) and "+- " or "|- "
-    table.insert(nameRows, glyphCell(prefix, g.display, click, { bold = true }))
+    local position = treePosition(gi, #shownGroups)
+    table.insert(nameRows, treeCell(0, position, #g.tools > 0, g.display, click, { bold = true }))
     if head ~= nil then
       table.insert(activationTargets, head)
       table.insert(cwdCells, cwdCell(head))
@@ -285,15 +324,14 @@ local function projectSection(recs)
       table.insert(metaCells, emptyCell())
     end
 
-    local childPrefix = (gi == #groups) and "   " or "|  "
     for ti, tool in ipairs(g.tools) do
       local rec = tool
-      local elbow = (ti == #g.tools) and "+- " or "|- "
-      table.insert(nameRows, glyphCell(childPrefix .. elbow, rec.display, function() activateLocal(rec) end, { dim = true }))
+      local childPosition = treePosition(ti, #g.tools)
+      local continues = gi < #shownGroups
+      table.insert(nameRows, treeCell(1, childPosition, continues, rec.display, function() activateLocal(rec) end, { dim = true }))
       table.insert(activationTargets, rec)
       table.insert(cwdCells, emptyCell())
       table.insert(metaCells, metaCell(rec))
-    end
     end
   end
   if #nameRows == 0 then
@@ -303,7 +341,6 @@ local function projectSection(recs)
 end
 
 local function flatSection(title, recs, kind, onActivate)
-  local nameRows, metaCells = {}, {}
   local matched = {}
   for _, rec in ipairs(recs) do
     if rec.kind == kind then
@@ -318,8 +355,8 @@ local function flatSection(title, recs, kind, onActivate)
   end
   local nameRows, metaCells = {}, {}
   for i, target in ipairs(shown) do
-    local prefix = (i == #shown) and "+- " or "|- "
-    table.insert(nameRows, glyphCell(prefix, target.display, function() onActivate(target) end, {}))
+    local position = treePosition(i, #shown)
+    table.insert(nameRows, treeCell(0, position, false, target.display, function() onActivate(target) end, {}))
     table.insert(activationTargets, target)
     table.insert(metaCells, metaCell(target))
   end
@@ -368,16 +405,16 @@ local function remoteSection(host, info)
   for _, g in ipairs(shownGroups) do
     n = n + 1
     local head = g.top or g.tools[1]
-    local last = (n == total)
-    table.insert(nameRows, glyphCell(last and "+- " or "|- ", g.display, function() openRemote(host, head) end, { bold = true }))
+    local position = treePosition(n, total)
+    table.insert(nameRows, treeCell(0, position, #g.tools > 0, g.display, function() openRemote(host, head) end, { bold = true }))
     table.insert(activationTargets, head)
     activationHosts[head] = host
     table.insert(metaCells, g.top ~= nil and metaCell(g.top) or emptyCell())
-    local childPrefix = last and "   " or "|  "
     for ti, tool in ipairs(g.tools) do
       local rec = tool
-      local elbow = (ti == #g.tools) and "+- " or "|- "
-      table.insert(nameRows, glyphCell(childPrefix .. elbow, rec.display, function() openRemote(host, rec) end, { dim = true }))
+      local childPosition = treePosition(ti, #g.tools)
+      local continues = n < total
+      table.insert(nameRows, treeCell(1, childPosition, continues, rec.display, function() openRemote(host, rec) end, { dim = true }))
       table.insert(activationTargets, rec)
       activationHosts[rec] = host
       table.insert(metaCells, metaCell(rec))
@@ -386,7 +423,8 @@ local function remoteSection(host, info)
   for _, rec in ipairs(shownOthers) do
     n = n + 1
     local target = rec
-    table.insert(nameRows, glyphCell((n == total) and "+- " or "|- ", target.display, function() openRemote(host, target) end, {}))
+    local position = treePosition(n, total)
+    table.insert(nameRows, treeCell(0, position, false, target.display, function() openRemote(host, target) end, {}))
     table.insert(activationTargets, target)
     activationHosts[target] = host
     table.insert(metaCells, metaCell(target))
